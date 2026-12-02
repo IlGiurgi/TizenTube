@@ -794,7 +794,28 @@ export default function modernUI(update, parameters) {
                         value: 'enableUpdater'
                     }
                 ]
-            } : null
+            } : null,
+        {
+            name: 'Home Assistant',
+            icon: 'TV',
+            value: null,
+            menuHeader: {
+                title: 'Home Assistant',
+                subtitle: 'sensor.tizentube_tv'
+            },
+            options: [
+                {
+                    name: 'Invia stato a Home Assistant',
+                    icon: 'TV',
+                    value: 'haEnabled'
+                },
+                buttonItem(
+                    { title: 'Configura URL e token' },
+                    { icon: 'SETTINGS' },
+                    [{ customAction: { action: 'HA_CONFIG' } }]
+                )
+            ]
+        }
     ];
 
     const buttons = [];

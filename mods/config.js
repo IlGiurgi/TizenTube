@@ -71,6 +71,9 @@ const defaultConfig = {
   disableEnlargingThumbnails: false,
   enableShrinkingThumbnails: false,
   hideRelatedVideosPlayer: false,
+  haEnabled: false,
+  haUrl: '',
+  haToken: '',
 };
 
 let localConfig;

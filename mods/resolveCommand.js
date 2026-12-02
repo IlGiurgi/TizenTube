@@ -1,3 +1,4 @@
+import { showHaConfig } from './features/homeAssistant.js';
 import { configWrite, configRead } from './config.js';
 import { enablePip } from './features/pictureInPicture.js';
 import modernUI, { optionShow } from './ui/settings.js';
@@ -245,6 +246,9 @@ function customAction(action, parameters) {
         case 'CLEAR_QUEUE':
             window.queuedVideos.videos = [];
             showToast('TizenTube', t('toasts.videoQueueCleared'));
+            break;
+        case 'HA_CONFIG':
+            showHaConfig();
             break;
         case 'CHECK_FOR_UPDATES':
             checkForUpdates(true);
