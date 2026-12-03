@@ -129,7 +129,32 @@ function sendFeedbackToken(feedbackToken) {
     });
 }
 
+// Runs an innertube search and returns the first video id found (or null).
+function searchFirstVideo(query) {
+    const mappings = Object.values(window._yttv).find(a => a && a.mappings);
+    const KabukiInnerTubeClient = mappings.get('KabukiInnerTubeClient');
+    return new Promise((resolve) => {
+        KabukiInnerTubeClient.fetch({
+            path: '/youtubei/v1/search',
+            payload: { query }
+        }).subscribe((response) => {
+            const found = (function walk(obj, depth) {
+                if (!obj || typeof obj !== 'object' || depth > 25) return null;
+                const w = obj.watchEndpoint;
+                if (w && typeof w.videoId === 'string' && w.videoId.length === 11) return { videoId: w.videoId, params: w.params };
+                for (const k in obj) {
+                    const r = walk(obj[k], depth + 1);
+                    if (r) return r;
+                }
+                return null;
+            })(response, 0);
+            resolve(found);
+        }, () => resolve(null));
+    });
+}
+
 export {
+    searchFirstVideo,
     requestNextAndNavigateChannel,
     getGuide,
     findFeedbackToken,

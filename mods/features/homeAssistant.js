@@ -2,6 +2,8 @@
 // URL and long-lived token are typed by the user in the TizenTube settings
 // (Home Assistant > Configure) and kept only in this TV's localStorage.
 import { configRead, configWrite } from '../config.js';
+import resolveCommand from '../resolveCommand.js';
+import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
@@ -10,6 +12,10 @@ const HEARTBEAT_MS = 30000;
 let lastSignature = null;
 let lastSentAt = 0;
 let lastResult = '';
+let lastCommand = '';
+let lastOutcome = '';
+const COMMAND_ENTITY = 'input_text.tizentube_comando';
+const COMMAND_POLL_MS = 4000;
 
 function haBase() {
     return String(configRead('haUrl') || '').replace(/\/+$/, '');
@@ -55,6 +61,8 @@ export function haSend(snap, force) {
             position: snap.position,
             duration: snap.duration,
             entity_picture: snap.video_id ? 'https://i.ytimg.com/vi/' + snap.video_id + '/hqdefault.jpg' : null,
+            ultimo_comando: lastCommand,
+            esito_comando: lastOutcome,
             updated: new Date().toISOString()
         }
     };
@@ -155,3 +163,78 @@ export function showHaConfig() {
     };
     urlI.focus();
 }
+
+
+// --- Commands from Home Assistant ---
+// HA writes into input_text.tizentube_comando (create the helper, max 255 chars):
+//   cerca: <testo>   searches YouTube and plays the first video
+//   video: <id|url>  plays that video
+//   play | pausa | stop
+function haCall(path, method, body) {
+    const base = haBase();
+    const token = configRead('haToken');
+    return fetch(base + path, {
+        method: method,
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined
+    });
+}
+
+function playVideo(videoId, params) {
+    const ep = { videoId: videoId };
+    if (params) ep.params = params;
+    resolveCommand({ watchEndpoint: ep });
+}
+
+function runCommand(text) {
+    lastCommand = text;
+    const m = text.match(/^\s*([a-zàè]+)\s*:?\s*([\s\S]*)$/i);
+    const verb = m ? m[1].toLowerCase() : '';
+    const arg = m ? m[2].trim() : '';
+    const video = document.querySelector('video');
+    try {
+        if (verb === 'pausa' || verb === 'pause') { if (video) video.pause(); lastOutcome = 'ok'; }
+        else if (verb === 'play') { if (video) video.play(); lastOutcome = 'ok'; }
+        else if (verb === 'stop') {
+            if (video) video.pause();
+            window.history.back();
+            lastOutcome = 'ok';
+        }
+        else if (verb === 'video') {
+            const id = (arg.match(/(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?#]|$)/) || [])[1];
+            if (!id) { lastOutcome = 'id non valido'; }
+            else { playVideo(id); lastOutcome = 'ok'; }
+        }
+        else if (verb === 'cerca' || verb === 'search') {
+            if (!arg) { lastOutcome = 'testo mancante'; }
+            else {
+                lastOutcome = 'cerco...';
+                searchFirstVideo(arg).then(function (r) {
+                    if (r) { playVideo(r.videoId, r.params); lastOutcome = 'ok: ' + r.videoId; }
+                    else lastOutcome = 'nessun risultato';
+                    haSend(snapshot());
+                });
+            }
+        }
+        else lastOutcome = 'comando sconosciuto';
+    } catch (e) {
+        lastOutcome = 'errore: ' + (e && e.message ? e.message : e);
+    }
+    haSend(snapshot());
+}
+
+function pollCommand() {
+    if (!configRead('haEnabled') || !haBase() || !configRead('haToken')) return;
+    haCall('/api/states/' + COMMAND_ENTITY, 'GET').then(function (r) {
+        if (!r.ok) return null;
+        return r.json();
+    }).then(function (st) {
+        if (!st || !st.state || st.state === 'unknown' || st.state === 'unavailable') return;
+        const text = String(st.state);
+        if (!text.trim()) return;
+        return haCall('/api/services/input_text/set_value', 'POST', { entity_id: COMMAND_ENTITY, value: '' })
+            .then(function () { runCommand(text); });
+    }).catch(function () { });
+}
+
+setInterval(pollCommand, COMMAND_POLL_MS);
