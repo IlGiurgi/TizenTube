@@ -5,7 +5,7 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.3';
+const HA_BUILD = '1.16.4';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
@@ -60,13 +60,24 @@ function snapshot() {
                 .catch(function () { metaCache[data.video_id] = { title: '', channel: '' }; });
         }
     }
+    let pos = 0;
+    let dur = 0;
+    try { pos = Number(player.getCurrentTime && player.getCurrentTime()) || 0; } catch (e) { }
+    try { dur = Number(player.getDuration && player.getDuration()) || 0; } catch (e) { }
     if (video) {
-        snap.position = Math.floor(video.currentTime || 0);
-        snap.duration = Math.floor(isFinite(video.duration) ? video.duration : 0);
+        if (!pos) pos = video.currentTime || 0;
+        if (!dur) dur = isFinite(video.duration) ? video.duration : 0;
     }
+    snap.position = Math.floor(pos);
+    snap.duration = Math.floor(dur);
+    let num = null;
+    try { num = player.getPlayerState && player.getPlayerState(); } catch (e) { }
     if (st.isEnded) snap.state = 'stopped';
     else if (st.isPlaying || st.isBuffering) snap.state = 'playing';
     else if (st.isPaused) snap.state = 'paused';
+    else if (num === 1 || num === 3) snap.state = 'playing';
+    else if (num === 2) snap.state = 'paused';
+    else if (num === 0) snap.state = 'stopped';
     else snap.state = (video && !video.paused) ? 'playing' : 'paused';
     return snap;
 }
@@ -101,6 +112,7 @@ export function haSend(snap, force) {
         state: snap.state,
         attributes: {
             friendly_name: 'TizenTube TV',
+            build: HA_BUILD,
             icon: 'mdi:youtube-tv',
             title: snap.title,
             channel: snap.channel,
