@@ -172,9 +172,13 @@ export function showHaConfig() {
         configWrite('haEnabled', true);
         msg.textContent = 'Provo...';
         haSend(snapshot()).then(function (r) {
-            msg.textContent = r === 'HTTP 200' || r === 'HTTP 201'
-                ? 'OK: sensor.tizentube_tv aggiornato'
-                : 'Risultato: ' + r;
+            if (r === 'HTTP 200' || r === 'HTTP 201') {
+                msg.textContent = 'OK: sensor.tizentube_tv aggiornato';
+                return;
+            }
+            msg.textContent = 'Risultato: ' + r + ' - diagnosi...';
+            if (r.indexOf('HTTP') === 0) { msg.textContent = 'Risultato: ' + r + (r === 'HTTP 401' ? ' (token errato)' : ''); return; }
+            diagnose(urlI.value.trim(), msg);
         });
     };
     urlI.focus();
@@ -254,3 +258,28 @@ function pollCommand() {
 }
 
 setInterval(pollCommand, COMMAND_POLL_MS);
+
+
+// Tells apart "HA unreachable", "blocked as mixed content" and "blocked by CORS".
+function diagnose(base, msg) {
+    base = base.replace(/\/+$/, '');
+    const pageHttps = window.location.protocol === 'https:';
+    const isHttpTarget = base.indexOf('http://') === 0;
+    let noCors = 'no';
+    let imgOk = 'no';
+    const done = function () {
+        let hint;
+        if (imgOk === 'no' && noCors === 'no') hint = 'HA non raggiungibile: controlla indirizzo e porta';
+        else if (noCors === 'no') hint = 'bloccata come contenuto misto (pagina https, HA http): serve HA in https';
+        else hint = 'HA raggiungibile ma blocca CORS: aggiungi https://www.youtube.com a cors_allowed_origins in HA';
+        msg.textContent = 'Diagnosi: ' + hint + ' [pagina ' + window.location.protocol + ', HA ' + (isHttpTarget ? 'http' : 'https') + ', img ' + imgOk + ', no-cors ' + noCors + ']';
+    };
+    let pending = 2;
+    const step = function () { if (--pending === 0) done(); };
+    const img = new Image();
+    img.onload = function () { imgOk = 'si'; step(); };
+    img.onerror = function () { step(); };
+    img.src = base + '/static/icons/favicon.ico?x=' + Date.now();
+    fetch(base + '/manifest.json', { mode: 'no-cors' }).then(function () { noCors = 'si'; step(); }, function () { step(); });
+    setTimeout(function () { if (pending > 0) { pending = 1; step(); } }, 6000);
+}
