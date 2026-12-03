@@ -5,11 +5,13 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.2';
+const HA_BUILD = '1.16.3';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
 
+const metaCache = {};
+const metaPending = {};
 let lastSignature = null;
 let lastSentAt = 0;
 let lastResult = '';
@@ -33,9 +35,31 @@ function snapshot() {
     try { st = player.getPlayerStateObject() || {}; } catch (e) { }
     try { data = player.getVideoData() || {}; } catch (e) { }
     if (!data.video_id) return snap;
+    snap.video_id = data.video_id;
     snap.title = data.title || '';
     snap.channel = data.author || '';
-    snap.video_id = data.video_id;
+    if (!snap.title || !snap.channel) {
+        let det = null;
+        try { det = player.getPlayerResponse && player.getPlayerResponse().videoDetails; } catch (e) { }
+        if (det) {
+            snap.title = snap.title || det.title || '';
+            snap.channel = snap.channel || det.author || '';
+        }
+    }
+    if (!snap.title || !snap.channel) {
+        const c = metaCache[data.video_id];
+        if (c) {
+            snap.title = snap.title || c.title;
+            snap.channel = snap.channel || c.channel;
+        } else if (!metaPending[data.video_id]) {
+            // last resort: YouTube oEmbed (same origin as the page, no key needed)
+            metaPending[data.video_id] = true;
+            fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + data.video_id))
+                .then(function (r) { return r.json(); })
+                .then(function (j) { metaCache[data.video_id] = { title: j.title || '', channel: j.author_name || '' }; })
+                .catch(function () { metaCache[data.video_id] = { title: '', channel: '' }; });
+        }
+    }
     if (video) {
         snap.position = Math.floor(video.currentTime || 0);
         snap.duration = Math.floor(isFinite(video.duration) ? video.duration : 0);
@@ -107,7 +131,7 @@ export function haLastResult() { return lastResult; }
 function tick(force) {
     if (!configRead('haEnabled')) return;
     const snap = snapshot();
-    const sig = snap.state + '|' + snap.video_id;
+    const sig = snap.state + '|' + snap.video_id + '|' + snap.title;
     const now = Date.now();
     const changed = sig !== lastSignature;
     const heartbeat = snap.state === 'playing' && now - lastSentAt >= HEARTBEAT_MS;
