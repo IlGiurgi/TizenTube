@@ -127,32 +127,48 @@ export function showHaConfig() {
     const tokI = document.getElementById('tt-ha-token');
     const msg = document.getElementById('tt-ha-msg');
     urlI.value = configRead('haUrl') || '';
-    tokI.value = configRead('haToken') ? '********' : '';
+    tokI.value = '';
+    let lastFocused = urlI;
+    const guard = setInterval(function () {
+        // YouTube tends to grab focus back: keep it inside the popup
+        if (!box.contains(document.activeElement)) lastFocused.focus();
+    }, 400);
     const close = function () {
-        document.removeEventListener('keydown', onKey, true);
+        clearInterval(guard);
+        window.removeEventListener('keydown', onKey, true);
         box.remove();
     };
     const onKey = function (e) {
-        if (!box.contains(document.activeElement) && e.keyCode !== 10009 && e.keyCode !== 27) return;
+        // swallow everything so YouTube / spatial navigation do not react
+        e.stopImmediatePropagation();
         if (e.keyCode === 10009 || e.keyCode === 27) {
-            if (document.activeElement && document.activeElement.tagName === 'INPUT' && e.keyCode === 27) return;
-            e.preventDefault(); e.stopPropagation(); close(); return;
+            if (e.keyCode === 27 && document.activeElement && document.activeElement.tagName === 'INPUT') return;
+            e.preventDefault(); close(); return;
         }
-        if (e.keyCode === 38) { e.preventDefault(); e.stopPropagation(); focusMove(-1); }
-        else if (e.keyCode === 40) { e.preventDefault(); e.stopPropagation(); focusMove(1); }
-        else e.stopPropagation();
+        if (e.keyCode === 38) { e.preventDefault(); focusMove(-1); }
+        else if (e.keyCode === 40) { e.preventDefault(); focusMove(1); }
+        else if (e.keyCode === 13 && document.activeElement && document.activeElement.tagName === 'BUTTON') {
+            e.preventDefault();
+            document.activeElement.click();
+        }
     };
     const items = [urlI, tokI, document.getElementById('tt-ha-save'), document.getElementById('tt-ha-close')];
     function focusMove(d) {
         let i = items.indexOf(document.activeElement);
         i = Math.max(0, Math.min(items.length - 1, (i < 0 ? 0 : i) + d));
+        lastFocused = items[i];
         items[i].focus();
     }
-    document.addEventListener('keydown', onKey, true);
+    tokI.addEventListener('focus', function () {
+        if (tokI.value === '********') tokI.value = '';
+        tokI.select();
+    });
+    tokI.placeholder = configRead('haToken') ? '(token già salvato, lascia vuoto per tenerlo)' : '';
+    window.addEventListener('keydown', onKey, true);
     document.getElementById('tt-ha-close').onclick = close;
     document.getElementById('tt-ha-save').onclick = function () {
         configWrite('haUrl', urlI.value.trim());
-        if (tokI.value && tokI.value !== '********') configWrite('haToken', tokI.value.trim());
+        if (tokI.value && tokI.value.indexOf('*') !== 0) configWrite('haToken', tokI.value.trim());
         configWrite('haEnabled', true);
         msg.textContent = 'Provo...';
         haSend(snapshot()).then(function (r) {
