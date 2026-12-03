@@ -74,6 +74,7 @@ const defaultConfig = {
   haEnabled: false,
   haUrl: '',
   haToken: '',
+  haWebhook: '',
 };
 
 let localConfig;

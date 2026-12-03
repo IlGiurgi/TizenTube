@@ -5,7 +5,7 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.1';
+const HA_BUILD = '1.16.2';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
@@ -47,9 +47,31 @@ function snapshot() {
     return snap;
 }
 
+// Webhook mode (no token): an <img> GET is "passive" mixed content, so it is
+// allowed from the https YouTube page to an http Home Assistant.
+function haBeacon(snap) {
+    const base = haBase();
+    const hook = configRead('haWebhook');
+    const q = {
+        state: snap.state, title: snap.title, channel: snap.channel, video_id: snap.video_id,
+        position: snap.position, duration: snap.duration,
+        ultimo_comando: lastCommand, esito_comando: lastOutcome, t: Date.now()
+    };
+    const qs = Object.keys(q).map(function (k) { return k + '=' + encodeURIComponent(q[k]); }).join('&');
+    return new Promise(function (resolve) {
+        const img = new Image();
+        let done = false;
+        const fin = function () { if (!done) { done = true; lastResult = 'webhook inviato'; resolve('webhook inviato'); } };
+        img.onload = fin; img.onerror = fin;
+        setTimeout(fin, 3000);
+        img.src = base + '/api/webhook/' + encodeURIComponent(hook) + '?' + qs;
+    });
+}
+
 export function haSend(snap, force) {
     const base = haBase();
     const token = configRead('haToken');
+    if (base && configRead('haWebhook')) return haBeacon(snap);
     if (!base || !token) return Promise.resolve('missing');
     const body = {
         state: snap.state,
@@ -120,12 +142,16 @@ export function showHaConfig() {
         '<input id="tt-ha-url" type="text" style="width:100%;font-size:28px;margin:8px 0 20px;padding:8px">' +
         '<div>Token di accesso a lunga durata</div>' +
         '<input id="tt-ha-token" type="text" style="width:100%;font-size:28px;margin:8px 0 20px;padding:8px">' +
+        '<div>Webhook ID (solo se HA è http: al posto del token)</div>' +
+        '<input id="tt-ha-hook" type="text" style="width:100%;font-size:28px;margin:8px 0 20px;padding:8px">' +
         '<button id="tt-ha-save" style="font-size:28px;padding:10px 30px;margin-right:20px">Salva e prova</button>' +
         '<button id="tt-ha-close" style="font-size:28px;padding:10px 30px">Chiudi</button>' +
         '<div id="tt-ha-msg" style="margin-top:20px;min-height:36px"></div>';
     document.body.appendChild(box);
     const urlI = document.getElementById('tt-ha-url');
     const tokI = document.getElementById('tt-ha-token');
+    const hookI = document.getElementById('tt-ha-hook');
+    hookI.value = configRead('haWebhook') || '';
     const msg = document.getElementById('tt-ha-msg');
     urlI.value = configRead('haUrl') || '';
     tokI.value = '';
@@ -153,7 +179,7 @@ export function showHaConfig() {
             document.activeElement.click();
         }
     };
-    const items = [urlI, tokI, document.getElementById('tt-ha-save'), document.getElementById('tt-ha-close')];
+    const items = [urlI, tokI, hookI, document.getElementById('tt-ha-save'), document.getElementById('tt-ha-close')];
     function focusMove(d) {
         let i = items.indexOf(document.activeElement);
         i = Math.max(0, Math.min(items.length - 1, (i < 0 ? 0 : i) + d));
@@ -169,10 +195,15 @@ export function showHaConfig() {
     document.getElementById('tt-ha-close').onclick = close;
     document.getElementById('tt-ha-save').onclick = function () {
         configWrite('haUrl', urlI.value.trim());
+        configWrite('haWebhook', hookI.value.trim());
         if (tokI.value && tokI.value.indexOf('*') !== 0) configWrite('haToken', tokI.value.trim());
         configWrite('haEnabled', true);
         msg.textContent = 'Provo...';
         haSend(snapshot()).then(function (r) {
+            if (r === 'webhook inviato') {
+                msg.textContent = 'Inviato al webhook. Controlla sensor.tizentube_tv in HA (la TV non può leggere la risposta).';
+                return;
+            }
             if (r === 'HTTP 200' || r === 'HTTP 201') {
                 msg.textContent = 'OK: sensor.tizentube_tv aggiornato';
                 return;
