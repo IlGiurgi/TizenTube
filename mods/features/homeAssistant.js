@@ -5,6 +5,7 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
+const HA_BUILD = '1.16.1';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
@@ -114,7 +115,7 @@ export function showHaConfig() {
     box.id = 'tt-ha-config';
     box.style.cssText = 'position:fixed;left:15%;top:15%;width:70%;padding:30px;background:#202020;color:#fff;z-index:99999;font-size:28px;border-radius:12px;font-family:sans-serif';
     box.innerHTML =
-        '<div style="font-size:34px;margin-bottom:20px">Home Assistant</div>' +
+        '<div style="font-size:34px;margin-bottom:20px">Home Assistant <span style="font-size:20px;opacity:.6">build ' + HA_BUILD + '</span></div>' +
         '<div>URL (es. http://192.168.86.28:8123)</div>' +
         '<input id="tt-ha-url" type="text" style="width:100%;font-size:28px;margin:8px 0 20px;padding:8px">' +
         '<div>Token di accesso a lunga durata</div>' +
