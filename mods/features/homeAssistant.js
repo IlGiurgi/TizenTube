@@ -5,7 +5,7 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.6';
+const HA_BUILD = '1.16.7';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
@@ -167,6 +167,8 @@ window.addEventListener('beforeunload', function () {
     if (configRead('haEnabled')) haSend({ state: 'idle', title: '', channel: '', video_id: '', position: 0, duration: 0 });
 });
 setInterval(tick, TICK_MS);
+
+window.ttShowHaConfig = function () { showHaConfig(); };
 
 // --- Settings overlay (HTML inputs so the TV on-screen keyboard works) ---
 export function showHaConfig() {
