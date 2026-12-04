@@ -5,13 +5,30 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.7';
+const HA_BUILD = '1.17.0';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
 
 const metaCache = {};
 const metaPending = {};
+const LAST_KEY = 'tt-ha-last';
+function readLast() {
+    try { return JSON.parse(window.localStorage[LAST_KEY]) || {}; } catch (e) { return {}; }
+}
+let lastSavedAt = 0;
+function rememberLast(snap) {
+    if (!snap.video_id || snap.state === 'idle' || snap.state === 'stopped') return;
+    const now = Date.now();
+    if (now - lastSavedAt < 10000) return;
+    lastSavedAt = now;
+    try {
+        window.localStorage[LAST_KEY] = JSON.stringify({
+            id: snap.video_id, title: snap.title, channel: snap.channel, pos: snap.position, dur: snap.duration
+        });
+    } catch (e) { }
+}
+
 let lastSignature = null;
 let lastSentAt = 0;
 let lastResult = '';
@@ -91,7 +108,7 @@ function haBeacon(snap) {
     const q = {
         state: snap.state, title: snap.title, channel: snap.channel, video_id: snap.video_id,
         position: snap.position, duration: snap.duration,
-        ultimo_comando: lastCommand, esito_comando: lastOutcome, t: Date.now()
+        ultimo_comando: lastCommand, esito_comando: lastOutcome, ultimo_video_id: readLast().id || '', ultima_posizione: readLast().pos || 0, t: Date.now()
     };
     const qs = Object.keys(q).map(function (k) { return k + '=' + encodeURIComponent(q[k]); }).join('&');
     return new Promise(function (resolve) {
@@ -124,6 +141,10 @@ export function haSend(snap, force) {
             ultimo_comando: lastCommand,
             esito_comando: lastOutcome,
             ultimo_poll: lastPoll,
+            ultimo_video_id: readLast().id || '',
+            ultimo_video_titolo: readLast().title || '',
+            ultimo_video_canale: readLast().channel || '',
+            ultima_posizione: readLast().pos || 0,
             updated: new Date().toISOString()
         }
     };
@@ -145,6 +166,7 @@ export function haLastResult() { return lastResult; }
 function tick(force) {
     if (!configRead('haEnabled')) return;
     const snap = snapshot();
+    rememberLast(snap);
     const sig = snap.state + '|' + snap.video_id + '|' + snap.title;
     const now = Date.now();
     const changed = sig !== lastSignature;
@@ -278,6 +300,47 @@ function playVideo(videoId, params) {
     resolveCommand({ watchEndpoint: ep });
 }
 
+
+function parseTime(str) {
+    const parts = String(str).trim().split(':');
+    if (!parts.length || parts.some(function (p) { return !/^\d+(\.\d+)?$/.test(p); })) return null;
+    let sec = 0;
+    parts.forEach(function (p) { sec = sec * 60 + parseFloat(p); });
+    return sec;
+}
+
+function seekAbs(sec) {
+    const player = document.querySelector('.html5-video-player');
+    const video = document.querySelector('video');
+    if (sec < 0) sec = 0;
+    if (player && typeof player.seekTo === 'function') player.seekTo(sec, true);
+    else if (video) video.currentTime = sec;
+}
+
+function currentPos() {
+    const player = document.querySelector('.html5-video-player');
+    const video = document.querySelector('video');
+    let pos = 0;
+    try { pos = Number(player && player.getCurrentTime && player.getCurrentTime()) || 0; } catch (e) { }
+    if (!pos && video) pos = video.currentTime || 0;
+    return pos;
+}
+
+// start a video and, once it is really loaded, jump to a position
+function playVideoAt(videoId, params, pos) {
+    playVideo(videoId, params);
+    if (!pos) return;
+    let tries = 0;
+    const iv = setInterval(function () {
+        tries++;
+        const sn = snapshot();
+        if (sn.video_id === videoId && sn.duration > 0) {
+            clearInterval(iv);
+            seekAbs(pos);
+        } else if (tries > 40) clearInterval(iv);
+    }, 500);
+}
+
 function runCommand(text) {
     lastCommand = text;
     // a bare YouTube link (youtu.be, watch?v=, shorts, live, embed) just plays
@@ -295,9 +358,30 @@ function runCommand(text) {
             lastOutcome = 'ok';
         }
         else if (verb === 'video') {
-            const id = (arg.match(/(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?#]|$)/) || [])[1];
+            const id = (arg.match(/(?:v=|youtu\.be\/|^)([A-Za-z0-9_-]{11})(?:[&?#@]|$)/) || [])[1];
+            const at = (arg.match(/@(\d+)\s*$/) || [])[1];
             if (!id) { lastOutcome = 'id non valido'; }
-            else { playVideo(id); lastOutcome = 'ok'; }
+            else { playVideoAt(id, null, at ? Number(at) : 0); lastOutcome = 'ok'; }
+        }
+        else if (verb === 'riprendi') {
+            const last = readLast();
+            if (!last.id) { lastOutcome = 'nessun video salvato'; }
+            else { playVideoAt(last.id, null, Math.max(0, (last.pos || 0) - 5)); lastOutcome = 'ok: ' + last.id + ' @' + (last.pos || 0); }
+        }
+        else if (verb === 'avanti' || verb === 'indietro') {
+            const n = arg ? parseTime(arg) : 10;
+            if (!document.querySelector('video') || n === null) { lastOutcome = 'nessun video o valore non valido'; }
+            else { seekAbs(currentPos() + (verb === 'avanti' ? n : -n)); lastOutcome = 'ok'; }
+        }
+        else if (verb === 'vai') {
+            const t = parseTime(arg.replace(/^a\s*:?\s*/i, ''));
+            if (!document.querySelector('video') || t === null) { lastOutcome = 'nessun video o tempo non valido'; }
+            else { seekAbs(t); lastOutcome = 'ok'; }
+        }
+        else if (verb === 'velocità' || verb === 'velocita' || verb === 'speed') {
+            const v = parseFloat(String(arg).replace(',', '.'));
+            if (!video || !(v >= 0.25 && v <= 2)) { lastOutcome = 'velocita non valida (0.25-2)'; }
+            else { video.playbackRate = v; lastOutcome = 'ok'; }
         }
         else if (verb === 'cerca' || verb === 'search') {
             if (!arg) { lastOutcome = 'testo mancante'; }
