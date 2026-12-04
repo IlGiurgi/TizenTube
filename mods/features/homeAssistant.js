@@ -5,7 +5,7 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.5';
+const HA_BUILD = '1.16.6';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
@@ -16,6 +16,7 @@ let lastSignature = null;
 let lastSentAt = 0;
 let lastResult = '';
 let lastCommand = '';
+let lastPoll = '';
 let lastOutcome = '';
 const COMMAND_ENTITY = 'input_text.tizentube_comando';
 const COMMAND_POLL_MS = 4000;
@@ -122,6 +123,7 @@ export function haSend(snap, force) {
             entity_picture: snap.video_id ? 'https://i.ytimg.com/vi/' + snap.video_id + '/hqdefault.jpg' : null,
             ultimo_comando: lastCommand,
             esito_comando: lastOutcome,
+            ultimo_poll: lastPoll,
             updated: new Date().toISOString()
         }
     };
@@ -146,7 +148,7 @@ function tick(force) {
     const sig = snap.state + '|' + snap.video_id + '|' + snap.title;
     const now = Date.now();
     const changed = sig !== lastSignature;
-    const heartbeat = snap.state === 'playing' && now - lastSentAt >= HEARTBEAT_MS;
+    const heartbeat = now - lastSentAt >= HEARTBEAT_MS; // also when idle: lets HA tell a closed app from an idle one
     if (!changed && !heartbeat && !force) return;
     lastSignature = sig;
     lastSentAt = now;
@@ -316,6 +318,7 @@ function runCommand(text) {
 function pollCommand() {
     if (!configRead('haEnabled') || !haBase() || !configRead('haToken')) return;
     haCall('/api/states/' + COMMAND_ENTITY, 'GET').then(function (r) {
+        lastPoll = 'HTTP ' + r.status + ' ' + new Date().toISOString();
         if (!r.ok) return null;
         return r.json();
     }).then(function (st) {
@@ -324,7 +327,7 @@ function pollCommand() {
         if (!text.trim()) return;
         return haCall('/api/services/input_text/set_value', 'POST', { entity_id: COMMAND_ENTITY, value: '' })
             .then(function () { runCommand(text); });
-    }).catch(function () { });
+    }).catch(function (e) { lastPoll = 'errore ' + (e && e.message ? e.message : e); });
 }
 
 setInterval(pollCommand, COMMAND_POLL_MS);
