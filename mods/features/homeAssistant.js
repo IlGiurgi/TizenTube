@@ -5,7 +5,7 @@ import { configRead, configWrite } from '../config.js';
 import resolveCommand from '../resolveCommand.js';
 import { searchFirstVideo } from '../utils/innerTubeCalls.js';
 
-const HA_BUILD = '1.16.4';
+const HA_BUILD = '1.16.5';
 const ENTITY = 'sensor.tizentube_tv';
 const TICK_MS = 3000;
 const HEARTBEAT_MS = 30000;
@@ -276,9 +276,11 @@ function playVideo(videoId, params) {
 
 function runCommand(text) {
     lastCommand = text;
+    // a bare YouTube link (youtu.be, watch?v=, shorts, live, embed) just plays
+    const direct = text.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^\s]*&)?v=|shorts\/|live\/|embed\/))([A-Za-z0-9_-]{11})/);
     const m = text.match(/^\s*([a-zàè]+)\s*:?\s*([\s\S]*)$/i);
-    const verb = m ? m[1].toLowerCase() : '';
-    const arg = m ? m[2].trim() : '';
+    const verb = direct ? 'video' : (m ? m[1].toLowerCase() : '');
+    const arg = direct ? direct[1] : (m ? m[2].trim() : '');
     const video = document.querySelector('video');
     try {
         if (verb === 'pausa' || verb === 'pause') { if (video) video.pause(); lastOutcome = 'ok'; }
